@@ -3,7 +3,6 @@ package io.cote.xdg;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -74,9 +73,9 @@ public final class XdgBaseDirs {
      * @param xdgDataHome       override for $XDG_DATA_HOME.
      * @param xdgStateHome      override for $XDG_STATE_HOME.
      * @param xdgCacheHome      override for $XDG_CACHE_HOME.
-     * @param xdgConfigDirsList list of directories to scan for config. The order specified precidence. These
-     *                          directories should be absolute or they will be used at relative to the currenty
-     *                          directory. If xdgConfigHome is set, it will have precidence in lookups.
+     * @param xdgConfigDirsList list of directories to scan for config. The order specified precedence. These
+     *                          directories should be absolute, or they will be used at relative to the current
+     *                          directory. If xdgConfigHome is set, it will have precedence in lookups.
      * @param xdgDataDirsList   same as <code>xdgConfigDirs</code>, except for data.
      */
     public XdgBaseDirs(String userHome,
@@ -95,15 +94,14 @@ public final class XdgBaseDirs {
         if (xdgDataDirsList != null) {
             this.xdgDataDirsList = xdgDataDirsList.clone();
         } else {
-            // "If $XDG_DATA_DIRS is either not set or empty, a value equal to /usr/local/share/:/usr/share/ should be used."
-            this.xdgDataDirsList = new String[]{"/usr/local/share/","/usr/share/"};
+            this.xdgDataDirsList = EMPTY_STRING_ARRAY;
         }
 
         if (xdgConfigDirsList != null) {
             this.xdgConfigDirsList = xdgConfigDirsList.clone();
         } else {
             // "If $XDG_CONFIG_DIRS is either not set or empty, a value equal to /etc/xdg should be used."
-            this.xdgConfigDirsList = new String[]{"/etc/xdg"};
+            this.xdgConfigDirsList = EMPTY_STRING_ARRAY;
         }
 
     }
@@ -121,116 +119,116 @@ public final class XdgBaseDirs {
 
     }
 
-    public Path configDir() {
-        return resolvePath("XDG_CONFIG_HOME",xdgConfigHome, ".config");
-    }
 
-    private Path resolvePath(String xdgName,
-                             String xdgValue,
-                             String defaultPath) {
-        var base = xdgValue;
-        if (base == null) {
-            // look at -D if it is not already set
-            base = getSystemOverEnvValue(xdgName);
-            if (base == null) {
-                base = makeDefaultPath(defaultPath);
-            }
+    // Returns either: explicitOverride, or -D, or env, or defaultValue
+    private String resolveXdgValue(String xdgName,
+                                   String explicitOverride,
+                                   String defaultValue) {
+        // 1. explicit override from constructor wins if non-blank
+        if (explicitOverride != null && !explicitOverride.isBlank()) {
+            return explicitOverride;
         }
 
-        return Paths.get(base);
+        // 2. system property -DNAME=value
+        var sys = System.getProperty(xdgName);
+        if (sys != null && !sys.isBlank()) {
+            return sys;
+        }
+
+        // 3. environment variable
+        var env = System.getenv(xdgName);
+        if (env != null && !env.isBlank()) {
+            return env;
+        }
+
+        // 4. spec default
+        return Path.of(userHome, defaultValue).toString();
+    }
+
+    //
+    // User dirs, singles
+    //
+
+    public Path configDir() {
+        return Path.of(resolveXdgValue("XDG_CONFIG_HOME", xdgConfigHome, ".config"));
     }
 
     public Path dataDir() {
-        return resolvePath("XDG_DATA_HOME",xdgDataHome, ".local/share");
+        return Path.of(resolveXdgValue("XDG_DATA_HOME", xdgDataHome, ".local/share"));
     }
 
     public Path stateDir() {
-        return resolvePath("XDG_STATE_HOME", xdgStateHome, ".local/state");
+        return Path.of(resolveXdgValue("XDG_STATE_HOME", xdgStateHome, ".local/state"));
     }
 
     public Path cacheDir() {
-        return resolvePath("XDG_CACHE_HOME", xdgCacheHome, ".cache");
+        return Path.of(resolveXdgValue("XDG_CACHE_HOME", xdgCacheHome, ".cache"));
     }
 
+    //
+    // System data dirs, multi-dirs
+    //
+
     public Path[] dataDirs() {
-        return Arrays.stream(emptyOrClone(xdgDataDirsList))
-                     .filter(s -> s != null && !s.isEmpty())
-                     .map(Paths::get)
-                     .toArray(Path[]::new);
+
+        return cleanAndAddDefaults(xdgDataDirsList, new String[]{"/usr/local/share/", "/usr/share/"});
     }
 
     public Path[] configDirs() {
 
-        return Arrays.stream(emptyOrClone(xdgConfigDirsList))
-                     .filter(s -> s != null && !s.isEmpty())
-                     .map(Paths::get)
-                     .toArray(Path[]::new);
+        return cleanAndAddDefaults(xdgConfigDirsList, new String[]{"/etc/xdg"});
     }
 
     /**
-     * Treat environment variables and -D variables the way String does: -D settings passed into the classpath override
-     * environment variables.
+     * Takes in the directory name list and removes empty values. If there are no values set, returns the defaults
+     * passed in.
      *
-     * @param envVarName
-     * @return value of the -D property if defined or the env var if defined next, or null, if nothing is defined or the
-     * passed in <code>envVarName</code> was null.
+     * @param directoryNames directory names to look over.
+     * @param defaultPaths   defaults to use if <code>directotyName</code> is null, empty, or contains only empty
+     *                       entries.
+     * @return the appropriate list of {@link Path}s
      */
-    static String getSystemOverEnvValue(String envVarName) {
-        if (envVarName == null || envVarName.isBlank()) {
-            return null;
-        } else if (System.getProperty(envVarName) != null) {
-            return System.getProperty(envVarName);
-        } else if (System.getenv(envVarName) != null) {
-            return System.getenv(envVarName);
-        } else {
-            return null;
-        }
-    }
+    private static Path[] cleanAndAddDefaults(String[] directoryNames,
+                                              String[] defaultPaths) {
+        // We don't want to deal with null's, so normalize the input array (treat null as empty)
+        String[] source = ((directoryNames == null) ? EMPTY_STRING_ARRAY : directoryNames);
 
-    private String makeDefaultPath(String dir) {
-        return userHome + "/" + dir;
-    }
-
-    private static String emptyToNull(String s) {
-        return (s == null || s.isBlank()) ? null : s;
-    }
-
-    private static String[] emptyOrClone(String[] original) {
-        if (original == null || original.length == 0) {
-            return EMPTY_STRING_ARRAY;
-        } else {
-            return original.clone();
-        }
-    }
-
-    private static final String XDG_LIST_SEPARATOR = ":";
-
-    private static String[] splitXdgDirsList(String value) {
-
-        if (value == null || value.isBlank()) {
-            return EMPTY_STRING_ARRAY;
-        }
-
-        // XDG 0.8 spec does not specify being cross-platform, just that a
-        // colon (:) separates the directories. So we just keep it to that.
-        String[] parts = value.split(":");
-
-        // We allow whitespace in path names, but we remove empty strings
-        // since that is nonsense in all(?) file systems. This loses the knowledge
-        // that the user was trying to specify and empty space dir, but life
-        // will go on, as will the app using this code.
-        List<String> cleaned = new ArrayList<>(parts.length);
-        for (String p : parts) {
-            if (!p.isEmpty()) {
-                cleaned.add(p);
+        // First, collect all non-empty entries as Paths.
+        // Spec 0.8 says to ignore empty values.
+        List<Path> noEmpties = new ArrayList<>(source.length);
+        for (String s : source) {
+            // remove only *empty* entries, preserve whitespace in real names
+            if (s != null && !s.isEmpty()) {
+                noEmpties.add(Paths.get(s));
             }
         }
 
-        if (cleaned.isEmpty()) {
-            return EMPTY_STRING_ARRAY;
-        } else {
-            return cleaned.toArray(String[]::new);
+        // If nothing survived, fall back to defaults
+        if (noEmpties.isEmpty()) {
+            if (defaultPaths == null || defaultPaths.length == 0) {
+                return new Path[0];
+            }
+            Path[] defaults = new Path[defaultPaths.length];
+            for (int i = 0; i < defaultPaths.length; i++) {
+                defaults[i] = Paths.get(defaultPaths[i]);
+            }
+            return defaults;
         }
 
+        // Otherwise return the cleaned list as a Path[]
+        return noEmpties.toArray(Path[]::new);
     }
+
+    /**
+     * If the passed in {@link String} is empty (<code>""</code> or only whitespace), returns null. Otherwise, it
+     * returns the passed in {@link String}.
+     *
+     * @param toCheck {@link String} to check.
+     * @return the original value or null as per above.
+     */
+    private static String emptyToNull(String toCheck) {
+        return (toCheck == null || toCheck.isBlank()) ? null : toCheck;
+    }
+
+
 }

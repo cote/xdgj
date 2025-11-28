@@ -7,7 +7,6 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -90,23 +89,31 @@ class XdgBaseDirsTest {
         configDirs[0] = Path.of("changedConfig");
         assertThat(withDirs.configDirs()).doesNotContain(configDirs[0]);
 
+        // test that defaults are used, per 0.8 spec
+
+        XdgBaseDirs noDirs = XdgBaseDirs.forCurrentUser();
+
+        // "If $XDG_DATA_DIRS is either not set or empty, a value equal to /usr/local/share/:/usr/share/ should be used."
+        Path[] defaultDataDirs = new Path[]{Path.of("/usr/local/share/"), Path.of("/usr/share/")};
+        assertThat(noDirs.dataDirs()).containsExactly(defaultDataDirs);
+
+
+        // "If $XDG_CONFIG_DIRS is either not set or empty, a value equal to /etc/xdg should be used."
+
 
     }
 
     @Test
-    @Execution(ExecutionMode.SAME_THREAD)
+    @Execution(ExecutionMode.SAME_THREAD) // messes with env, so ensure single threaded.
     void testPathsCreation(@TempDir File tempHomeDir,
                            @TempDir File tempEnvSetDir) {
 
         // Test that paths are constructed with file defaults in there's no env vars set
         XdgBaseDirs dirs = XdgBaseDirs.forDirectory(tempHomeDir.getAbsolutePath());
-        assertThat(dirs.configDir()).isEqualTo(
-          Path.of(tempHomeDir.getAbsolutePath(), ".config"));
-        assertThat(dirs.dataDir()).isEqualTo(
-          Path.of(tempHomeDir.getAbsolutePath(), ".local", "share"));
+        assertThat(dirs.configDir()).isEqualTo(Path.of(tempHomeDir.getAbsolutePath(), ".config"));
+        assertThat(dirs.dataDir()).isEqualTo(Path.of(tempHomeDir.getAbsolutePath(), ".local", "share"));
         assertThat(dirs.cacheDir()).isEqualTo(Path.of(tempHomeDir.getAbsolutePath(), ".cache"));
-        assertThat(dirs.stateDir()).isEqualTo(
-          Path.of(tempHomeDir.getAbsolutePath(), ".local", "state"));
+        assertThat(dirs.stateDir()).isEqualTo(Path.of(tempHomeDir.getAbsolutePath(), ".local", "state"));
 
         // Test that env vars will override the default paths
 
@@ -114,65 +121,55 @@ class XdgBaseDirsTest {
         record Vars(String config, String data, String cache, String state) {
         }
         Vars originalSystemProperties = new Vars(System.getProperty("XDG_CONFIG_HOME"),
-                                                        System.getProperty("XDG_DATA_HOME"),
-                                                        System.getProperty("XDG_CACHE_HOME"),
-                                                        System.getProperty("XDG_STATE_HOME"));
+                                                 System.getProperty("XDG_DATA_HOME"),
+                                                 System.getProperty("XDG_CACHE_HOME"),
+                                                 System.getProperty("XDG_STATE_HOME"));
 
         // just store these here so I don't have a bunch of vars
         Vars testNames = new Vars("config-test-" + UUID.randomUUID(), "data-test-" + UUID.randomUUID(),
-                                                  "cache-test-" + UUID.randomUUID(), "state-test-" + UUID.randomUUID());
+                                  "cache-test-" + UUID.randomUUID(), "state-test-" + UUID.randomUUID());
 
         try {
 
-            // set env and then check that it uses these to override the defaults.
+            // set system props and then check that it uses these to override the defaults.
+            System.setProperty("XDG_CONFIG_HOME", tempEnvSetDir.getAbsolutePath() + "/" + testNames.config());
+            System.setProperty("XDG_DATA_HOME", tempEnvSetDir.getAbsolutePath() + "/" + testNames.data());
+            System.setProperty("XDG_CACHE_HOME", tempEnvSetDir.getAbsolutePath() + "/" + testNames.cache());
+            System.setProperty("XDG_STATE_HOME", tempEnvSetDir.getAbsolutePath() + "/" + testNames.state());
 
-            System.setProperty("XDG_CONFIG_HOME", tempEnvSetDir.getAbsolutePath() + "/" +testNames.config());
-            System.setProperty("XDG_DATA_HOME", tempEnvSetDir.getAbsolutePath() + "/" +testNames.data());
-            System.setProperty("XDG_CACHE_HOME", tempEnvSetDir.getAbsolutePath() + "/" +testNames.cache());
-            System.setProperty("XDG_STATE_HOME", tempEnvSetDir.getAbsolutePath() + "/" +testNames.state());
+            XdgBaseDirs systemPropertyOverride = XdgBaseDirs.forDirectory(tempHomeDir.getAbsolutePath());
 
-            XdgBaseDirs envOverride = XdgBaseDirs.forDirectory(tempHomeDir.getAbsolutePath());
-
-            assertThat(envOverride.configDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.config()));
-            assertThat(envOverride.dataDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.data()));
-            assertThat(envOverride.cacheDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.cache()));
-            assertThat(envOverride.stateDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(),testNames.state()));
+            assertThat(systemPropertyOverride.configDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.config()));
+            assertThat(systemPropertyOverride.dataDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.data()));
+            assertThat(systemPropertyOverride.cacheDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.cache()));
+            assertThat(systemPropertyOverride.stateDir()).isEqualTo(Path.of(tempEnvSetDir.getAbsolutePath(), testNames.state()));
 
         } finally {
             // set back to original values to not mess with other tests
-            if (originalSystemProperties.config() == null) { System.clearProperty("XDG_CONFIG_HOME");}
-            else { System.setProperty("XDG_CONFIG_HOME", originalSystemProperties.config());}
+            if (originalSystemProperties.config() == null) {
+                System.clearProperty("XDG_CONFIG_HOME");
+            } else {
+                System.setProperty("XDG_CONFIG_HOME", originalSystemProperties.config());
+            }
 
-            if (originalSystemProperties.data() == null) { System.clearProperty("XDG_DATA_HOME");}
-            else { System.setProperty("XDG_DATA_HOME", originalSystemProperties.data());}
+            if (originalSystemProperties.data() == null) {
+                System.clearProperty("XDG_DATA_HOME");
+            } else {
+                System.setProperty("XDG_DATA_HOME", originalSystemProperties.data());
+            }
 
-            if (originalSystemProperties.cache() == null) { System.clearProperty("XDG_CACHE_HOME");}
-            else { System.setProperty("XDG_CACHE_HOME", originalSystemProperties.cache());}
+            if (originalSystemProperties.cache() == null) {
+                System.clearProperty("XDG_CACHE_HOME");
+            } else {
+                System.setProperty("XDG_CACHE_HOME", originalSystemProperties.cache());
+            }
 
-            if (originalSystemProperties.state() == null) { System.clearProperty("XDG_STATE_HOME");}
-            else { System.setProperty("XDG_STATE_HOME", originalSystemProperties.state());}
+            if (originalSystemProperties.state() == null) {
+                System.clearProperty("XDG_STATE_HOME");
+            } else {
+                System.setProperty("XDG_STATE_HOME", originalSystemProperties.state());
+            }
 
         }
-
-
     }
-
-    @Test
-    void testGetSystemOverEnvValue() {
-        String originalPathValue = System.getenv("PATH");
-
-        assertThat(XdgBaseDirs.getSystemOverEnvValue("PATH")).isEqualTo(originalPathValue);
-
-        // Now override it with a system property
-        String sysPropertyOverrideValue = originalPathValue + UUID.randomUUID();
-        System.setProperty("PATH", sysPropertyOverrideValue);
-
-        assertThat(XdgBaseDirs.getSystemOverEnvValue("PATH")).isNotEqualTo(originalPathValue);
-        assertThat(XdgBaseDirs.getSystemOverEnvValue("PATH")).isEqualTo(sysPropertyOverrideValue);
-
-        // Now clear out the system property
-        System.clearProperty("PATH");
-        assertThat(XdgBaseDirs.getSystemOverEnvValue("PATH")).isEqualTo(originalPathValue);
-    }
-
 }
